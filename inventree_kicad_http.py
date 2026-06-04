@@ -565,7 +565,7 @@ class InvenTreeClient:
             if whitelist and norm_name not in whitelist:
                 continue
 
-            val = param.get("data", "")
+            val = param.get("data", param.get("data_numeric", ""))
             units = template.get("units", "")
             val_str = str(val).strip()
             if units:
@@ -575,7 +575,7 @@ class InvenTreeClient:
 
             # Apply custom parameter renaming if mapped in field_renaming
             display_name = norm_renaming.get(norm_name, param_name)
-            note = template.get("note", "") or ""
+            note = param.get("note", "") or ""
             visible = "true" if "#visible" in note else "false"
             fields[display_name] = {"value": val_str, "visible": visible}
 
