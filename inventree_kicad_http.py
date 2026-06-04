@@ -581,7 +581,7 @@ class InvenTreeClient:
 
         # Return standardized KiCad part object
         ipn = part.get("IPN") or part.get("ipn") or ""
-        part_name = ipn.strip() if ipn.strip() else part.get("name", "")
+        part_name = part.get("name", "") if part.get("name", "") else ipn.strip()
 
         return {
             "id": str(part["pk"]),
