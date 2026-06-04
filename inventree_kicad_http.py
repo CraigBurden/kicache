@@ -1133,6 +1133,10 @@ def main():
                         help="Disable local transparent offline caching completely")
     parser.add_argument("--init", "--generate-config", action="store_true",
                         help="Generate a default config.json file with default values and exit")
+    parser.add_argument("--token", type=str, default=None,
+                        help="KiCad server token to embed when generating a config with --init")
+    parser.add_argument("--generate-lib", type=str, nargs="?", const="", default=None, metavar="OUTPUT",
+                        help="Generate a KiCad .kicad_httplib file from the config; optionally specify output path")
 
     args = parser.parse_args()
 
@@ -1145,15 +1149,55 @@ def main():
 
     if args.init:
         try:
+            import secrets
+            token = args.token if args.token else secrets.token_hex(32)
+            config = json.loads(DEFAULT_CONFIG_TEMPLATE)
+            config["kicad_server"]["token"] = token
             with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-                f.write(DEFAULT_CONFIG_TEMPLATE)
+                json.dump(config, f, indent=2)
             logging.info(f"Successfully initialized default configuration file at '{CONFIG_PATH}'!")
+            logging.info(f"KiCad server token: {token}")
             sys.exit(0)
         except Exception as e:
             logging.critical(f"Failed to generate configuration file at '{CONFIG_PATH}': {e}")
             sys.exit(1)
 
     load_configuration()
+
+    if args.generate_lib is not None:
+        try:
+            kicad_cfg = CONFIG.get("kicad_server", {})
+            host = kicad_cfg.get("host", "127.0.0.1")
+            port = kicad_cfg.get("port", 8010)
+            lib_name = kicad_cfg.get("library_name", "InvenTree HTTP Library")
+            lib = {
+                "meta": {"version": 1.0},
+                "name": lib_name,
+                "description": kicad_cfg.get("library_description", ""),
+                "source": {
+                    "type": "REST_API",
+                    "api_version": "v1",
+                    "root_url": f"http://{host}:{port}",
+                    "token": kicad_cfg.get("token", ""),
+                    "timeout_parts_seconds": 10,
+                    "timeout_categories_seconds": 10
+                }
+            }
+            out_path = args.generate_lib.strip() if args.generate_lib.strip() else ""
+            if not out_path:
+                default_name = lib_name.replace(" ", "_") + ".kicad_httplib"
+                out_path = os.path.join(SCRIPT_DIR, default_name)
+            else:
+                if not out_path.endswith(".kicad_httplib"):
+                    out_path = os.path.splitext(out_path)[0] + ".kicad_httplib"
+                out_path = os.path.abspath(out_path)
+            with open(out_path, "w", encoding="utf-8") as f:
+                json.dump(lib, f, indent=2)
+            logging.info(f"KiCad library file written to '{out_path}'")
+            sys.exit(0)
+        except Exception as e:
+            logging.critical(f"Failed to generate KiCad library file: {e}")
+            sys.exit(1)
 
     # If caching is not disabled via CLI, check if it's disabled in config file
     if not DISABLE_CACHE:
