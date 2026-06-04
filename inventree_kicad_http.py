@@ -52,10 +52,11 @@ DEFAULT_CONFIG_TEMPLATE = """{
     "poll_interval_seconds": 60
   },
   "mappings": {
-    "symbol_parameter": "Symbol",
-    "footprint_parameter": "Footprint",
-    "reference_parameter": "Reference",
-    "value_parameter": "Value",
+    "symbol_parameter": "kicad_Symbol",
+    "footprint_parameter": "kicad_Footprint",
+    "reference_parameter": "kicad_Reference",
+    "value_parameter": ["kicad_Value", "Resistance", "Capacitance", "Inductance"],
+
     "require_symbol": false,
     "field_renaming": {
       "IPN": "SKU"
@@ -467,17 +468,23 @@ class InvenTreeClient:
         resolved_footprint = footprint if footprint else ""
 
         # 4. Resolve core KiCad fields
-        # Value mapping
-        value_param_name = CONFIG.get("mappings", {}).get("value_parameter", "Value").lower().strip()
+        # Value mapping — value_parameter may be a string or ordered list of parameter names
+        raw_value_param = CONFIG.get("mappings", {}).get("value_parameter", "Value")
+        value_param_names = [raw_value_param] if isinstance(raw_value_param, str) else raw_value_param
+        value_param_names_lower = [n.lower().strip() for n in value_param_names]
+
         value_val = ""
-        for param in parameters:
-            template = param.get("template_detail", {})
-            param_name = template.get("name", "").lower().strip()
-            if param_name == value_param_name or param_name == "value":
-                value_val = str(param.get("data", "")).strip()
+        for candidate in value_param_names_lower:
+            for param in parameters:
+                template = param.get("template_detail", {})
+                param_name = template.get("name", "").lower().strip()
+                if param_name == candidate:
+                    value_val = str(param.get("data", "")).strip()
+                    break
+            if value_val:
                 break
-        
-        # Fallback to part name if Value parameter is missing
+
+        # Fallback to part name if no value parameter matched
         if not value_val:
             value_val = part.get("name", "")
 
@@ -491,6 +498,9 @@ class InvenTreeClient:
                 if val:
                     datasheet_val = val
                     break
+
+        # Keywords — use InvenTree's native part keywords field directly
+        keywords_val = str(part.get("keywords") or "")
 
         # 5. Populate fields dictionary (all values must be strings)
         # Apply generic field renaming map from configuration
@@ -512,11 +522,12 @@ class InvenTreeClient:
                 break
 
         fields = {
-            "Reference": {"value": str(reference_val), "visible": "true"},
-            "Value": {"value": str(value_val), "visible": "true"},
-            "Footprint": {"value": str(resolved_footprint), "visible": "false"},
-            "Datasheet": {"value": str(datasheet_val), "visible": "false"},
-            "Description": {"value": str(part.get("description") or ""), "visible": "false"}
+            "reference": {"value": str(reference_val), "visible": "true"},
+            "value": {"value": str(value_val), "visible": "true"},
+            "footprint": {"value": str(resolved_footprint), "visible": "false"},
+            "datasheet": {"value": str(datasheet_val), "visible": "false"},
+            "description": {"value": str(part.get("description") or ""), "visible": "false"},
+            "keywords": {"value": keywords_val, "visible": "false"}
         }
 
         # Set renamed IPN field (defaulting to SKU)
@@ -533,14 +544,14 @@ class InvenTreeClient:
             cfg_symbol = CONFIG.get("mappings", {}).get("symbol_parameter", "Symbol").lower().strip()
             cfg_footprint = CONFIG.get("mappings", {}).get("footprint_parameter", "Footprint").lower().strip()
             cfg_reference = CONFIG.get("mappings", {}).get("reference_parameter", "Reference").lower().strip()
-            cfg_value = CONFIG.get("mappings", {}).get("value_parameter", "Value").lower().strip()
 
             ipn_renamed_lower = ipn_field_name.lower()
             skipped_names = [
-                "kicad_symbol", "symbol", "kicad-symbol", 
-                "kicad_footprint", "footprint", "kicad-footprint", 
+                "kicad_symbol", "symbol", "kicad-symbol",
+                "kicad_footprint", "footprint", "kicad-footprint",
                 "value", "sku", "reference", "ipn", ipn_renamed_lower,
-                cfg_symbol, cfg_footprint, cfg_reference, cfg_value
+                cfg_symbol, cfg_footprint, cfg_reference,
+                *value_param_names_lower
             ]
             if norm_name in skipped_names:
                 continue
@@ -564,7 +575,9 @@ class InvenTreeClient:
 
             # Apply custom parameter renaming if mapped in field_renaming
             display_name = norm_renaming.get(norm_name, param_name)
-            fields[display_name] = {"value": val_str, "visible": "false"}
+            note = template.get("note", "") or ""
+            visible = "true" if "#visible" in note else "false"
+            fields[display_name] = {"value": val_str, "visible": visible}
 
         # Return standardized KiCad part object
         ipn = part.get("IPN") or part.get("ipn") or ""
@@ -573,8 +586,10 @@ class InvenTreeClient:
         return {
             "id": str(part["pk"]),
             "name": part_name,
-            "description": part.get("description") or "",
             "symbolIdStr": resolved_symbol,
+            "exclude_from_bom": "False",
+            "exclude_from_board": "False",
+            "exclude_from_sim": "False",
             "fields": fields
         }
 
