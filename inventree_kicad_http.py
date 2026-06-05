@@ -394,7 +394,7 @@ class InvenTreeClient:
             ipn = ipn.strip()
             
             # Fallback to standard part name if IPN is missing or empty
-            name = ipn if ipn else part.get("name", f"Part_{part['pk']}")
+            name = part.get("name", "") if part.get("name", "") else ipn
             
             if require_symbol:
                 try:
