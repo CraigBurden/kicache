@@ -50,7 +50,8 @@ DEFAULT_CONFIG_TEMPLATE = """{
     "serve_from_cache": false,
     "serve_parts_from_cache": null,
     "serve_categories_from_cache": null,
-    "poll_interval_seconds": 60
+    "poll_interval_seconds": 60,
+    "full_refresh_age_days": 7
   },
   "mappings": {
     "symbol_parameter": "kicad_Symbol",
@@ -952,23 +953,44 @@ class InvenTreeClient:
                 logging.error(f"Background polling failed: {e}. Will retry on next interval.")
 
     def warm_up_cache(self):
-        """Warm up the cache by fetching categories/parts based on decoupled settings, then enters polling loop."""
+        """On startup, apply changelog delta since last run (or full sync if cache is empty), then enter polling loop."""
         if DISABLE_CACHE:
             logging.info("Offline caching is disabled. Skipping background cache warm-up and sync thread.")
             return
 
-        logging.info("Starting background transparent offline cache warm-up...")
-        try:
-            self._perform_full_sync()
-            logging.info("Transparent offline cache warm-up completed successfully! Configured resources are cached.")
-        except Exception as e:
-            logging.error(f"Error during background cache warm-up: {e}")
+        import datetime
 
-        # Seed the last poll time in cache if not present
-        if not self.cache.get("changelog_last_poll_time"):
-            import datetime
+        last_poll_time = self.cache.get("changelog_last_poll_time")
+        full_refresh_age_days = CONFIG.get("kicad_server", {}).get("full_refresh_age_days", 7)
+
+        cache_is_stale = False
+        if last_poll_time:
+            try:
+                last_dt = datetime.datetime.strptime(last_poll_time, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+                age = datetime.datetime.now(datetime.timezone.utc) - last_dt
+                if full_refresh_age_days is not None and full_refresh_age_days > 0 and age.days >= full_refresh_age_days:
+                    logging.info(f"Cache is {age.days} days old (threshold: {full_refresh_age_days} days). Triggering full refresh.")
+                    cache_is_stale = True
+            except Exception:
+                cache_is_stale = True
+
+        if not last_poll_time or cache_is_stale:
             now_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             self.cache.set("changelog_last_poll_time", now_str)
+            logging.info("Starting full cache warm-up...")
+            try:
+                self._perform_full_sync()
+                logging.info("Full cache warm-up completed successfully.")
+            except Exception as e:
+                logging.error(f"Error during full cache warm-up: {e}")
+        else:
+            # Cache is recent: only fetch delta since last recorded poll time
+            logging.info("Cache present. Applying changelog delta since last shutdown...")
+            try:
+                self.sync_changelog(force=True)
+                logging.info("Startup delta sync completed.")
+            except Exception as e:
+                logging.error(f"Error during startup delta sync: {e}")
 
         # Now enter the indefinite polling loop!
         poll_interval = CONFIG.get("kicad_server", {}).get("poll_interval_seconds", 60)
