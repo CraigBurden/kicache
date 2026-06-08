@@ -33,7 +33,7 @@ This bridge enables electrical engineers to browse, search, and place components
 ### 1. Initialize Configuration
 To set up a default config file, run the script with the `--init` command:
 ```bash
-python3 inventree_kicad_http.py --init
+python3 kicache.py --init
 ```
 This generates a template `config.json` inside your working directory without starting the server.
 
@@ -51,7 +51,7 @@ Edit the generated `config.json` file to match your InvenTree server address and
 ### 3. Run the Server
 Launch the local bridge server:
 ```bash
-python3 inventree_kicad_http.py
+python3 kicache.py
 ```
 By default, the server runs on `http://127.0.0.1:8010`.
 
@@ -117,4 +117,4 @@ To execute the suite of unit and integration tests (validating API routes, autho
 ```bash
 python3 test_server.py
 ```
-*Note: Make sure to run this command inside the `inventree_kicad_bridge` folder where `test_server.py` resides.*
+*Note: Make sure to run this command inside the `kicache` folder where `test_server.py` resides.*

@@ -243,14 +243,14 @@ class TestBridgeServer(unittest.TestCase):
         logging.info("Mock InvenTree server started.")
 
         # 3. Import and start our KiCad HTTP server
-        import inventree_kicad_http
+        import kicache
         # Manually point to and load the test config we just wrote
-        inventree_kicad_http.CONFIG_PATH = os.path.join(inventree_kicad_http.SCRIPT_DIR, "test_config.json")
-        inventree_kicad_http.load_configuration()
-        
+        kicache.CONFIG_PATH = os.path.join(kicache.SCRIPT_DIR, "test_config.json")
+        kicache.load_configuration()
+
         cls.kicad_server = http.server.HTTPServer(
             ("127.0.0.1", MOCK_KICAD_PORT),
-            inventree_kicad_http.KiCadHTTPRequestHandler
+            kicache.KiCadHTTPRequestHandler
         )
         cls.kicad_server_thread = threading.Thread(target=cls.kicad_server.serve_forever)
         cls.kicad_server_thread.daemon = True
@@ -384,7 +384,7 @@ class TestBridgeServer(unittest.TestCase):
 
     def test_advanced_configurations(self):
         """Verify dynamic field renaming, whitelists, blacklists, and category depth settings."""
-        import inventree_kicad_http
+        import kicache
 
         # 1. Test parameter filtering, renaming, and require_symbol constraint
         config_data = self.__class__.config_data.copy()
@@ -402,7 +402,7 @@ class TestBridgeServer(unittest.TestCase):
         
         with open("test_config.json", "w", encoding="utf-8") as f:
             json.dump(config_data, f)
-        inventree_kicad_http.load_configuration()
+        kicache.load_configuration()
  
         # Check that only Part 101 is returned under category 2 because Part 102 has no symbol parameter and require_symbol is True
         cat_resp = requests.get(f"{self.base_url}/v1/parts/category/2.json", headers=self.headers)
@@ -435,7 +435,7 @@ class TestBridgeServer(unittest.TestCase):
         
         with open("test_config.json", "w", encoding="utf-8") as f:
             json.dump(config_data, f)
-        inventree_kicad_http.load_configuration()
+        kicache.load_configuration()
  
         resp = requests.get(f"{self.base_url}/v1/categories.json", headers=self.headers)
         self.assertEqual(resp.status_code, 200)
@@ -452,7 +452,7 @@ class TestBridgeServer(unittest.TestCase):
         
         with open("test_config.json", "w", encoding="utf-8") as f:
             json.dump(config_data, f)
-        inventree_kicad_http.load_configuration()
+        kicache.load_configuration()
  
         resp = requests.get(f"{self.base_url}/v1/categories.json", headers=self.headers)
         self.assertEqual(resp.status_code, 200)
@@ -468,7 +468,7 @@ class TestBridgeServer(unittest.TestCase):
         # 4. Restore original config
         with open("test_config.json", "w", encoding="utf-8") as f:
             json.dump(self.__class__.config_data, f)
-        inventree_kicad_http.load_configuration()
+        kicache.load_configuration()
 
         # 5. Test Disable Cache in configuration
         config_data = self.__class__.config_data.copy()
@@ -477,22 +477,22 @@ class TestBridgeServer(unittest.TestCase):
         
         with open("test_config.json", "w", encoding="utf-8") as f:
             json.dump(config_data, f)
-        inventree_kicad_http.load_configuration()
-        inventree_kicad_http.DISABLE_CACHE = True
+        kicache.load_configuration()
+        kicache.DISABLE_CACHE = True
 
         # Query part details to trigger client execute_get
         resp = requests.get(f"{self.base_url}/v1/parts/101.json", headers=self.headers)
         self.assertEqual(resp.status_code, 200)
 
         # Restore configuration and cache setting
-        inventree_kicad_http.DISABLE_CACHE = False
+        kicache.DISABLE_CACHE = False
         with open("test_config.json", "w", encoding="utf-8") as f:
             json.dump(self.__class__.config_data, f)
-        inventree_kicad_http.load_configuration()
+        kicache.load_configuration()
 
     def test_decoupled_cache_polling(self):
         """Verify that serve_from_cache mode works and background sync configuration is loaded."""
-        import inventree_kicad_http
+        import kicache
         
         # 1. Reconfigure bridge to separate categories vs parts serve settings
         config_data = self.__class__.config_data.copy()
@@ -505,11 +505,11 @@ class TestBridgeServer(unittest.TestCase):
 
         with open("test_config.json", "w", encoding="utf-8") as f:
             json.dump(config_data, f)
-        inventree_kicad_http.load_configuration()
+        kicache.load_configuration()
 
         # Assert our new helper functions are evaluated correctly
-        self.assertTrue(inventree_kicad_http.serve_categories_from_cache())
-        self.assertFalse(inventree_kicad_http.serve_parts_from_cache())
+        self.assertTrue(kicache.serve_categories_from_cache())
+        self.assertFalse(kicache.serve_parts_from_cache())
 
         # 2. Query part details. Since serve_parts_from_cache is False, it will hit the network / mock server and succeed
         resp = requests.get(f"{self.base_url}/v1/parts/101.json", headers=self.headers)
@@ -519,7 +519,7 @@ class TestBridgeServer(unittest.TestCase):
         # 3. Restore original config
         with open("test_config.json", "w", encoding="utf-8") as f:
             json.dump(self.__class__.config_data, f)
-        inventree_kicad_http.load_configuration()
+        kicache.load_configuration()
 
     def test_z_offline_fallback(self):
         """Verify that transparent offline caching fallback works when remote server is down."""
@@ -558,8 +558,8 @@ class TestBridgeServer(unittest.TestCase):
 
     def test_changelog_sync(self):
         """Verify that changelog-based sync parses logs/concise correctly and purges deleted cache items."""
-        import inventree_kicad_http
-        client = inventree_kicad_http.InvenTreeClient()
+        import kicache
+        client = kicache.InvenTreeClient()
         
         # 1. Warm up/seed cache database with a dummy part (999)
         client.cache.set("http://127.0.0.1:8091/api/part/999/", {"pk": 999, "name": "Part to delete"})
@@ -605,17 +605,17 @@ class TestBridgeServer(unittest.TestCase):
 
     def test_config_generation(self):
         """Verify that the embedded DEFAULT_CONFIG_TEMPLATE is correctly generated via --init."""
-        import inventree_kicad_http
+        import kicache
         test_gen_path = "test_generated_config.json"
         if os.path.exists(test_gen_path):
             os.remove(test_gen_path)
             
         try:
             # Manually simulate --init invocation
-            inventree_kicad_http.CONFIG_PATH = test_gen_path
+            kicache.CONFIG_PATH = test_gen_path
             # Write embedded template
             with open(test_gen_path, "w", encoding="utf-8") as f:
-                f.write(inventree_kicad_http.DEFAULT_CONFIG_TEMPLATE)
+                f.write(kicache.DEFAULT_CONFIG_TEMPLATE)
                 
             # Verify the file exists and is valid JSON matching default parameters
             self.assertTrue(os.path.exists(test_gen_path))
@@ -626,7 +626,7 @@ class TestBridgeServer(unittest.TestCase):
             self.assertEqual(loaded["inventree"]["url"], "http://your-inventree-server-url/")
             self.assertEqual(loaded["kicad_server"]["port"], 8010)
         finally:
-            inventree_kicad_http.CONFIG_PATH = "test_config.json"
+            kicache.CONFIG_PATH = "test_config.json"
             if os.path.exists(test_gen_path):
                 os.remove(test_gen_path)
 
