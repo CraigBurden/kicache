@@ -34,7 +34,8 @@ DEFAULT_CONFIG_TEMPLATE = """{
   "inventree": {
     "url": "http://your-inventree-server-url/",
     "token": "your-inventree-token-here",
-    "api_delay_seconds": 0.05
+    "api_delay_seconds": 0.05,
+    "read_timeout": 30
   },
   "kicad_server": {
     "host": "127.0.0.1",
@@ -215,6 +216,7 @@ class InvenTreeClient:
     def __init__(self):
         self.base_url = CONFIG.get("inventree", {}).get("url", "").rstrip('/')
         self.token = CONFIG.get("inventree", {}).get("token", "")
+        self.read_timeout = CONFIG.get("inventree", {}).get("read_timeout", "")
         if not self.base_url or not self.token:
             logging.critical("InvenTree url and token must be configured in config.json.")
             sys.exit(1)
@@ -255,7 +257,7 @@ class InvenTreeClient:
 
         try:
             logging.debug(f"Querying InvenTree: {url} with params {params}")
-            response = self.session.get(url, headers=self.headers, params=params, timeout=3)
+            response = self.session.get(url, headers=self.headers, params=params, timeout=self.read_timeout)
             response.raise_for_status()
             data = response.json()
             self.cache.set(cache_key, data)
@@ -668,7 +670,7 @@ class InvenTreeClient:
                 try:
                     # Request concise changelog summary first
                     changelog_data = self._execute_get(
-                        f"{self.base_url}/plugin/changelog/logs/", 
+                        f"{self.base_url}/plugin/partchangelog/logs/", 
                         params={"start": last_poll_time, "concise": "true"}, 
                         force_network=True
                     )
