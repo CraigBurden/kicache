@@ -1,2 +1,3 @@
-.inventree-cache.db
+.inventree_cache.db
 config.json
+*.kicad_httplib
