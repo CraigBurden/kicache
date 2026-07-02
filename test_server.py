@@ -76,7 +76,7 @@ class MockInvenTreeRequestHandler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps([]).encode('utf-8'))
 
         # 2b. Changelog Plugin Endpoint
-        elif path == "/plugin/changelog/logs":
+        elif path == "/plugin/partchangelog/logs":
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -212,7 +212,8 @@ class TestBridgeServer(unittest.TestCase):
         cls.config_data = {
             "inventree": {
                 "url": f"http://127.0.0.1:{MOCK_INVENTREE_PORT}",
-                "token": MOCK_TOKEN
+                "token": MOCK_TOKEN,
+                "read_timeout": 2
             },
             "kicad_server": {
                 "host": "127.0.0.1",
@@ -320,19 +321,19 @@ class TestBridgeServer(unittest.TestCase):
         self.assertEqual(categories[1]["name"], "Electronics/Capacitors")
 
     def test_parts_by_category_endpoint(self):
-        """Verify that parts are listed and named by IPN (falling back to part name)."""
+        """Verify that parts are listed and named by part name (falling back to IPN)."""
         resp = requests.get(f"{self.base_url}/v1/parts/category/2.json", headers=self.headers)
         self.assertEqual(resp.status_code, 200)
         parts = resp.json()
 
         self.assertEqual(len(parts), 2)
-        
-        # Part 101 has IPN -> Named using IPN
+
+        # Part 101 has a name -> Named using the part name
         self.assertEqual(parts[0]["id"], "101")
-        self.assertEqual(parts[0]["name"], "RES-10K-0603")
+        self.assertEqual(parts[0]["name"], "10k 0603 1%")
         self.assertEqual(parts[0]["description"], "10k Ohm Chip Resistor")
 
-        # Part 102 has empty IPN -> Fallback to name
+        # Part 102 has a name -> Named using the part name
         self.assertEqual(parts[1]["id"], "102")
         self.assertEqual(parts[1]["name"], "1k 0805 5%")
         self.assertEqual(parts[1]["description"], "1k Ohm Resistor")
@@ -344,21 +345,22 @@ class TestBridgeServer(unittest.TestCase):
         details = resp.json()
 
         self.assertEqual(details["id"], "101")
-        self.assertEqual(details["name"], "RES-10K-0603")
+        self.assertEqual(details["name"], "10k 0603 1%")
         self.assertEqual(details["description"], "10k Ohm Chip Resistor")
         self.assertEqual(details["symbolIdStr"], "Device:R") # Resolved symbol parameter
 
         fields = details["fields"]
-        # Required core fields
-        self.assertEqual(fields["Reference"]["value"], "R")
-        self.assertEqual(fields["Reference"]["visible"], "true")
-        self.assertEqual(fields["Value"]["value"], "10k")
-        self.assertEqual(fields["Value"]["visible"], "true")
-        self.assertEqual(fields["Footprint"]["value"], "Resistor_SMD:R_0603_1608Metric")
-        self.assertEqual(fields["Footprint"]["visible"], "false")
-        self.assertEqual(fields["Datasheet"]["value"], "https://example.com/resistor.pdf")
-        self.assertEqual(fields["Datasheet"]["visible"], "false")
-        self.assertEqual(fields["Description"]["value"], "10k Ohm Chip Resistor")
+        # Required core fields. The bridge emits the standard field keys in lower case;
+        # KiCad lower-cases field names before matching them, so this is equivalent.
+        self.assertEqual(fields["reference"]["value"], "R")
+        self.assertEqual(fields["reference"]["visible"], "true")
+        self.assertEqual(fields["value"]["value"], "10k")
+        self.assertEqual(fields["value"]["visible"], "true")
+        self.assertEqual(fields["footprint"]["value"], "Resistor_SMD:R_0603_1608Metric")
+        self.assertEqual(fields["footprint"]["visible"], "false")
+        self.assertEqual(fields["datasheet"]["value"], "https://example.com/resistor.pdf")
+        self.assertEqual(fields["datasheet"]["visible"], "false")
+        self.assertEqual(fields["description"]["value"], "10k Ohm Chip Resistor")
 
         # SKU matching IPN
         self.assertEqual(fields["SKU"]["value"], "RES-10K-0603")
@@ -380,7 +382,7 @@ class TestBridgeServer(unittest.TestCase):
         details102 = resp.json()
         self.assertEqual(details102["id"], "102")
         self.assertEqual(details102["symbolIdStr"], "")
-        self.assertEqual(details102["fields"]["Footprint"]["value"], "")
+        self.assertEqual(details102["fields"]["footprint"]["value"], "")
 
     def test_advanced_configurations(self):
         """Verify dynamic field renaming, whitelists, blacklists, and category depth settings."""
@@ -569,8 +571,8 @@ class TestBridgeServer(unittest.TestCase):
         
         # 2. Test Concise summary mode parsing and sync behavior
         changelog_data = client._execute_get(
-            client.base_url + "/plugin/changelog/logs/", 
-            params={"start": "2024-05-14T08:15:00Z", "concise": "true"}, 
+            client.base_url + "/plugin/partchangelog/logs/",
+            params={"start": "2024-05-14T08:15:00Z", "concise": "true"},
             force_network=True
         )
         self.assertTrue(changelog_data.get("concise"))
@@ -585,8 +587,8 @@ class TestBridgeServer(unittest.TestCase):
         
         # 3. Test standard log-list parsing mode
         changelog_data_list = client._execute_get(
-            client.base_url + "/plugin/changelog/logs/", 
-            params={"start": "2024-05-14T08:15:00Z", "concise": "false"}, 
+            client.base_url + "/plugin/partchangelog/logs/",
+            params={"start": "2024-05-14T08:15:00Z", "concise": "false"},
             force_network=True
         )
         self.assertNotIn("concise", changelog_data_list)

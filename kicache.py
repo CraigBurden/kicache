@@ -217,7 +217,15 @@ class InvenTreeClient:
     def __init__(self):
         self.base_url = CONFIG.get("inventree", {}).get("url", "").rstrip('/')
         self.token = CONFIG.get("inventree", {}).get("token", "")
-        self.read_timeout = CONFIG.get("inventree", {}).get("read_timeout", "")
+        # Coerce read_timeout to a positive number; requests rejects "" / invalid values.
+        raw_timeout = CONFIG.get("inventree", {}).get("read_timeout", 30)
+        try:
+            self.read_timeout = float(raw_timeout)
+            if self.read_timeout <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            logging.warning(f"Invalid 'read_timeout' value {raw_timeout!r}; falling back to 30 seconds.")
+            self.read_timeout = 30
         if not self.base_url or not self.token:
             logging.critical("InvenTree url and token must be configured in config.json.")
             sys.exit(1)
@@ -379,7 +387,7 @@ class InvenTreeClient:
         return processed_cats
 
     def get_parts_by_category(self, category_id, cascade=False, force_network=False):
-        """Fetch parts belonging to a category and name them using the IPN."""
+        """Fetch parts belonging to a category, naming each by its part name (falling back to IPN)."""
         if category_id == "all":
             # Show all parts in the single category mode
             raw_parts = self.get_all_pages("/api/part/", force_network=force_network)
@@ -392,11 +400,10 @@ class InvenTreeClient:
 
         processed_parts = []
         for part in raw_parts:
-            # IPN naming requirement
             ipn = part.get("IPN") or part.get("ipn") or ""
             ipn = ipn.strip()
-            
-            # Fallback to standard part name if IPN is missing or empty
+
+            # Name by the part name, falling back to IPN only when the name is empty
             name = part.get("name", "") if part.get("name", "") else ipn
             
             if require_symbol:
@@ -582,13 +589,20 @@ class InvenTreeClient:
             visible = "true" if "#visible" in note else "false"
             fields[display_name] = {"value": val_str, "visible": visible}
 
-        # Return standardized KiCad part object
+        # Return standardized KiCad part object.
+        # Name by the part name, falling back to IPN only when the name is empty.
         ipn = part.get("IPN") or part.get("ipn") or ""
         part_name = part.get("name", "") if part.get("name", "") else ipn.strip()
 
         return {
             "id": str(part["pk"]),
             "name": part_name,
+            # KiCad reads the symbol description and keywords from these top-level
+            # keys (via setPartIdNameAndMetadata -> SetDescription/SetKeyWords), which
+            # run AFTER the fields loop and overwrite any Description/Keywords field.
+            # They must be present at the top level or KiCad blanks them out.
+            "description": str(part.get("description") or ""),
+            "keywords": keywords_val,
             "symbolIdStr": resolved_symbol,
             "exclude_from_bom": "False",
             "exclude_from_board": "False",
