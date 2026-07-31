@@ -64,7 +64,8 @@ DEFAULT_CONFIG_TEMPLATE = """{
       "IPN": "SKU"
     },
     "parameter_whitelist": [],
-    "parameter_blacklist": []
+    "parameter_blacklist": [],
+    "skip_blank_parameters": true
   }
 }
 """
@@ -578,6 +579,13 @@ class InvenTreeClient:
             val = param.get("data", param.get("data_numeric", ""))
             units = template.get("units", "")
             val_str = str(val).strip()
+
+            # A bare unit with no actual value (e.g. "" + "V") is not a real value,
+            # so skip it here before the unit gets appended and makes it look populated.
+            skip_blank = CONFIG.get("mappings", {}).get("skip_blank_parameters", True)
+            if skip_blank and not val_str:
+                continue
+
             if units:
                 units_str = str(units).strip()
                 if not val_str.endswith(units_str):

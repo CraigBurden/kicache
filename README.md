@@ -108,6 +108,7 @@ Here is an explanation of all available options in `config.json`:
 * **`field_renaming`** *(object)*: Case-insensitive dynamic dictionary mapping InvenTree parameters to custom KiCad fields. For example, `{"IPN": "SKU"}` automatically populates a visible symbol field `SKU` with the InvenTree IPN.
 * **`parameter_whitelist`** *(array of strings)*: If specified, only parameters present in this list are exported to KiCad.
 * **`parameter_blacklist`** *(array of strings)*: Parameters in this list are completely excluded from the symbol fields.
+* **`skip_blank_parameters`** *(boolean, default: `true`)*: If set to `true`, parameters with no value set in InvenTree are omitted from the KiCad symbol entirely. A parameter's units alone (e.g. `V`, `Ω`) are not treated as a value—without underlying data, the field is skipped rather than exported as a bare unit.
 
 ---
 

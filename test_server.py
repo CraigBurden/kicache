@@ -193,6 +193,12 @@ class MockInvenTreeRequestHandler(http.server.BaseHTTPRequestHandler):
                         "part": 101,
                         "data": "R",
                         "template_detail": {"pk": 56, "name": "Reference", "units": ""}
+                    },
+                    {
+                        "pk": 207,
+                        "part": 101,
+                        "data": "",
+                        "template_detail": {"pk": 57, "name": "Voltage Rating", "units": "V"}
                     }
                 ]
                 self.wfile.write(json.dumps(parameters).encode('utf-8'))
@@ -376,6 +382,9 @@ class TestBridgeServer(unittest.TestCase):
         self.assertNotIn("KiCad_Symbol", fields)
         self.assertNotIn("KiCad_Footprint", fields)
 
+        # Blank parameter with only a unit set (no value) -> skipped by default (skip_blank_parameters)
+        self.assertNotIn("Voltage Rating", fields)
+
         # 3. Part 102 has no symbol or footprint parameter -> Assert that it returns empty since defaults are removed
         resp = requests.get(f"{self.base_url}/v1/parts/102.json", headers=self.headers)
         self.assertEqual(resp.status_code, 200)
@@ -428,6 +437,24 @@ class TestBridgeServer(unittest.TestCase):
 
         # Power Rating is blacklisted -> excluded
         self.assertNotIn("Power Rating", fields)
+
+        # 1b. Test skip_blank_parameters opt-out: a blank value with only a unit
+        # is exported instead of being skipped
+        config_data = self.__class__.config_data.copy()
+        config_data["mappings"] = {
+            "symbol_parameter": "KiCad_Symbol",
+            "footprint_parameter": "KiCad_Footprint",
+            "skip_blank_parameters": False
+        }
+
+        with open("test_config.json", "w", encoding="utf-8") as f:
+            json.dump(config_data, f)
+        kicache.load_configuration()
+
+        resp = requests.get(f"{self.base_url}/v1/parts/101.json", headers=self.headers)
+        self.assertEqual(resp.status_code, 200)
+        fields = resp.json()["fields"]
+        self.assertIn("Voltage Rating", fields)
 
         # 2. Test Legacy Category Depth -1 / Flat Mode (using new min/max negative fallback)
         config_data = self.__class__.config_data.copy()
