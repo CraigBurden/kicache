@@ -499,14 +499,17 @@ class TestBridgeServer(unittest.TestCase):
             json.dump(self.__class__.config_data, f)
         kicache.load_configuration()
 
-        # 5. Test Disable Cache in configuration
+        # 5. Test cache fully disabled: neither resource type is configured to be
+        # served from the cache, so is_cache_needed() collapses to False.
         config_data = self.__class__.config_data.copy()
         config_data["kicad_server"] = config_data["kicad_server"].copy()
-        config_data["kicad_server"]["disable_cache"] = True
-        
+        config_data["kicad_server"]["serve_parts_from_cache"] = False
+        config_data["kicad_server"]["serve_categories_from_cache"] = False
+
         with open("test_config.json", "w", encoding="utf-8") as f:
             json.dump(config_data, f)
         kicache.load_configuration()
+        self.assertFalse(kicache.is_cache_needed())
         kicache.DISABLE_CACHE = True
 
         # Query part details to trigger client execute_get
@@ -539,6 +542,8 @@ class TestBridgeServer(unittest.TestCase):
         # Assert our new helper functions are evaluated correctly
         self.assertTrue(kicache.serve_categories_from_cache())
         self.assertFalse(kicache.serve_parts_from_cache())
+        # The cache is still needed overall since categories opt in, even though parts don't
+        self.assertTrue(kicache.is_cache_needed())
 
         # 2. Query part details. Since serve_parts_from_cache is False, it will hit the network / mock server and succeed
         resp = requests.get(f"{self.base_url}/v1/parts/101.json", headers=self.headers)
@@ -632,6 +637,22 @@ class TestBridgeServer(unittest.TestCase):
                 deleted_parts.add(item_id)
         self.assertIn(999, deleted_parts)
 
+    def test_parse_jsonc(self):
+        """Verify the JSONC comment-stripper tolerates line/block comments without mangling string values."""
+        import kicache
+
+        text = """{
+            "url": "https://example.com/path", // trailing line comment must not eat the "//" in the URL above
+            /* a block
+               comment */
+            "note": "contains /* not a real comment */ inside a string",
+            "value": 5 // final comment, no trailing newline"""
+        parsed = kicache.parse_jsonc(text + "\n}")
+
+        self.assertEqual(parsed["url"], "https://example.com/path")
+        self.assertEqual(parsed["note"], "contains /* not a real comment */ inside a string")
+        self.assertEqual(parsed["value"], 5)
+
     def test_config_generation(self):
         """Verify that the embedded DEFAULT_CONFIG_TEMPLATE is correctly generated via --init."""
         import kicache
@@ -646,10 +667,10 @@ class TestBridgeServer(unittest.TestCase):
             with open(test_gen_path, "w", encoding="utf-8") as f:
                 f.write(kicache.DEFAULT_CONFIG_TEMPLATE)
                 
-            # Verify the file exists and is valid JSON matching default parameters
+            # Verify the file exists and is valid JSONC (comments + JSON) matching default parameters
             self.assertTrue(os.path.exists(test_gen_path))
             with open(test_gen_path, "r", encoding="utf-8") as f:
-                loaded = json.load(f)
+                loaded = kicache.parse_jsonc(f.read())
                 
             self.assertIn("inventree", loaded)
             self.assertEqual(loaded["inventree"]["url"], "http://your-inventree-server-url/")

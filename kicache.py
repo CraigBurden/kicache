@@ -31,41 +31,41 @@ except ImportError:
     sys.exit(1)
 
 DEFAULT_CONFIG_TEMPLATE = """{
+  // Connection details for the remote InvenTree server this bridge reads from.
   "inventree": {
-    "url": "http://your-inventree-server-url/",
-    "token": "your-inventree-token-here",
-    "api_delay_seconds": 0.05,
-    "read_timeout": 30
+    "url": "http://your-inventree-server-url/", // Root URL of your InvenTree server, including trailing slash
+    "token": "your-inventree-token-here", // Personal API token, from your InvenTree user profile
+    "api_delay_seconds": 0.05, // Delay (seconds) before each InvenTree API request, to avoid hammering the server
+    "read_timeout": 30 // Seconds to wait for an InvenTree API response before treating it as unreachable
   },
+  // The local HTTP server that KiCad itself talks to, and how it behaves.
   "kicad_server": {
-    "host": "127.0.0.1",
-    "port": 8010,
-    "token": "your_optional_local_kicad_token_here",
-    "library_name": "InvenTree HTTP Library",
-    "library_description": "Bridge library exposing InvenTree parts catalog to KiCad 10",
-    "cascade_parts": false,
-    "category_min_depth": null,
-    "category_max_depth": null,
-    "disable_cache": false,
-    "serve_from_cache": false,
-    "serve_parts_from_cache": null,
-    "serve_categories_from_cache": null,
-    "poll_interval_seconds": 60,
-    "full_refresh_age_days": 7
+    "host": "127.0.0.1", // Local address the bridge listens on; keep as loopback unless KiCad connects from another machine
+    "port": 8010, // Local port the bridge listens on; must match the port used in the .kicad_httplib file
+    "token": "your_optional_local_kicad_token_here", // Shared secret KiCad must send as "Authorization: Token <this>"; leave blank to disable auth
+    "library_name": "InvenTree HTTP Library", // Name shown for this library in KiCad's Symbol Chooser
+    "library_description": "Bridge library exposing InvenTree parts catalog to KiCad 10", // Description shown alongside the library name
+    "cascade_parts": false, // Whether a category's part list also includes parts from its nested subcategories
+    "category_min_depth": null, // Shallowest category depth to expose; -1 flattens everything into one list, null means no lower bound
+    "category_max_depth": null, // Deepest category depth to expose; -1 flattens everything, 0 shows only top-level categories, null means no upper bound
+    "serve_parts_from_cache": false, // true = serve part lists/details straight from the local cache (fast, works offline); false = always query InvenTree live
+    "serve_categories_from_cache": false, // Same as serve_parts_from_cache, but for the category list. If both this and serve_parts_from_cache are false, the local cache is not used at all
+    "poll_interval_seconds": 60, // How often the background thread polls InvenTree for changes to refresh the cache; <= 0 disables polling
+    "full_refresh_age_days": 7 // If the cache hasn't been refreshed in this many days, do a full re-sync instead of an incremental one on startup
   },
+  // Controls how InvenTree parts and parameters are translated into KiCad symbol fields.
   "mappings": {
-    "symbol_parameter": "kicad_Symbol",
-    "footprint_parameter": "kicad_Footprint",
-    "reference_parameter": "kicad_Reference",
-    "value_parameter": ["kicad_Value", "Resistance", "Capacitance", "Inductance"],
-
-    "require_symbol": false,
+    "symbol_parameter": "kicad_Symbol", // InvenTree parameter name holding the KiCad symbol reference (e.g. "Device:R")
+    "footprint_parameter": "kicad_Footprint", // InvenTree parameter name holding the KiCad footprint reference
+    "reference_parameter": "kicad_Reference", // InvenTree parameter name holding the reference designator prefix (e.g. "R", "C", "U")
+    "value_parameter": ["kicad_Value", "Resistance", "Capacitance", "Inductance"], // Parameter name(s) tried in order for the symbol's Value field; falls back to the part name if none match
+    "require_symbol": false, // If true, parts with no resolved symbol are hidden from KiCad's library lists entirely
     "field_renaming": {
-      "IPN": "SKU"
+      "IPN": "SKU" // Rename InvenTree's IPN parameter to a KiCad field named SKU
     },
-    "parameter_whitelist": [],
-    "parameter_blacklist": [],
-    "skip_blank_parameters": true
+    "parameter_whitelist": [], // If non-empty, only these parameters (case-insensitive) are exported as custom KiCad fields
+    "parameter_blacklist": [], // These parameters (case-insensitive) are never exported as custom KiCad fields
+    "skip_blank_parameters": true // If true, a parameter with no value set in InvenTree is omitted rather than exported as a bare unit (e.g. "V")
   }
 }
 """
@@ -78,8 +78,51 @@ CACHE_PATH = os.path.join(SCRIPT_DIR, ".inventree_cache.db")
 DISABLE_CACHE = False
 
 
+def parse_jsonc(text):
+    """Parse JSON that may contain '//' and '/* */' comments outside of string literals."""
+    result = []
+    i, n = 0, len(text)
+    in_string = False
+    escape = False
+    while i < n:
+        c = text[i]
+        if in_string:
+            result.append(c)
+            if escape:
+                escape = False
+            elif c == '\\':
+                escape = True
+            elif c == '"':
+                in_string = False
+            i += 1
+            continue
+
+        if c == '"':
+            in_string = True
+            result.append(c)
+            i += 1
+        elif c == '/' and i + 1 < n and text[i + 1] == '/':
+            i += 2
+            while i < n and text[i] != '\n':
+                i += 1
+        elif c == '/' and i + 1 < n and text[i + 1] == '*':
+            i += 2
+            while i + 1 < n and not (text[i] == '*' and text[i + 1] == '/'):
+                i += 1
+            i += 2
+        else:
+            result.append(c)
+            i += 1
+
+    return json.loads("".join(result))
+
+
 def load_configuration():
-    """Load configuration from config.json, falling back to template guidance if missing."""
+    """Load configuration from config.json, falling back to template guidance if missing.
+
+    Comments ('//' and '/* */', outside of string literals) are permitted and stripped
+    before parsing, so config.json can be annotated like the generated template.
+    """
     global CONFIG
     if not os.path.exists(CONFIG_PATH):
         template_path = os.path.join(SCRIPT_DIR, "config.json.template")
@@ -90,7 +133,7 @@ def load_configuration():
 
     try:
         with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
-            CONFIG = json.load(f)
+            CONFIG = parse_jsonc(f.read())
         logging.info("Configuration successfully loaded.")
     except Exception as e:
         logging.critical(f"Failed to parse configuration: {e}")
@@ -99,18 +142,21 @@ def load_configuration():
 
 def serve_parts_from_cache():
     """Return whether part-related data should be served from the local offline cache."""
-    val = CONFIG.get("kicad_server", {}).get("serve_parts_from_cache")
-    if val is not None:
-        return bool(val)
-    return bool(CONFIG.get("kicad_server", {}).get("serve_from_cache", False))
+    return bool(CONFIG.get("kicad_server", {}).get("serve_parts_from_cache", False))
 
 
 def serve_categories_from_cache():
     """Return whether category-related data should be served from the local offline cache."""
-    val = CONFIG.get("kicad_server", {}).get("serve_categories_from_cache")
-    if val is not None:
-        return bool(val)
-    return bool(CONFIG.get("kicad_server", {}).get("serve_from_cache", False))
+    return bool(CONFIG.get("kicad_server", {}).get("serve_categories_from_cache", False))
+
+
+def is_cache_needed():
+    """Whether the on-disk cache is needed at all.
+
+    The cache only exists to support serving parts and/or categories straight from it,
+    so if neither is configured to do so, there is nothing for it to do.
+    """
+    return serve_parts_from_cache() or serve_categories_from_cache()
 
 
 class LocalCache:
@@ -1197,10 +1243,11 @@ def main():
         try:
             import secrets
             token = args.token if args.token else secrets.token_hex(32)
-            config = json.loads(DEFAULT_CONFIG_TEMPLATE)
-            config["kicad_server"]["token"] = token
+            # Substitute the token placeholder directly in the template text (rather than
+            # parsing then re-dumping as JSON) so the explanatory comments are preserved.
+            config_text = DEFAULT_CONFIG_TEMPLATE.replace("your_optional_local_kicad_token_here", token)
             with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-                json.dump(config, f, indent=2)
+                f.write(config_text)
             logging.info(f"Successfully initialized default configuration file at '{CONFIG_PATH}'!")
             logging.info(f"KiCad server token: {token}")
             sys.exit(0)
@@ -1245,9 +1292,10 @@ def main():
             logging.critical(f"Failed to generate KiCad library file: {e}")
             sys.exit(1)
 
-    # If caching is not disabled via CLI, check if it's disabled in config file
+    # If caching wasn't already forced off via --disable-cache, it's only needed at all
+    # when the config actually asks to serve parts and/or categories from it.
     if not DISABLE_CACHE:
-        DISABLE_CACHE = CONFIG.get("kicad_server", {}).get("disable_cache", False)
+        DISABLE_CACHE = not is_cache_needed()
 
     # Start cache warm-up in a background daemon thread if cache is not disabled
     if not DISABLE_CACHE:
