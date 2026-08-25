@@ -170,12 +170,25 @@ class LocalCache:
         if not DISABLE_CACHE:
             self.init_db()
 
+    def _connect(self):
+        """Open a SQLite connection with pragmas tuned for low-latency local caching.
+
+        synchronous=NORMAL is a per-connection setting (unlike journal_mode, which is
+        persisted in the file), so it has to be re-applied on every connect() call.
+        """
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("PRAGMA synchronous=NORMAL")
+        return conn
+
     def init_db(self):
         """Initialize the cache database schema."""
         with self._lock:
-            conn = sqlite3.connect(self.db_path)
+            conn = self._connect()
             try:
                 cursor = conn.cursor()
+                # WAL mode allows concurrent readers and cheaper commits; it's stored
+                # in the database file itself, so this only needs to happen once.
+                cursor.execute("PRAGMA journal_mode=WAL")
                 cursor.execute("""
                     CREATE TABLE IF NOT EXISTS api_cache (
                         key TEXT PRIMARY KEY,
@@ -192,7 +205,7 @@ class LocalCache:
         if DISABLE_CACHE:
             return None
         with self._lock:
-            conn = sqlite3.connect(self.db_path)
+            conn = self._connect()
             try:
                 cursor = conn.cursor()
                 cursor.execute("SELECT response_json FROM api_cache WHERE key = ?", (key,))
@@ -211,7 +224,7 @@ class LocalCache:
         if DISABLE_CACHE:
             return
         with self._lock:
-            conn = sqlite3.connect(self.db_path)
+            conn = self._connect()
             try:
                 cursor = conn.cursor()
                 cursor.execute("""
@@ -232,7 +245,7 @@ class LocalCache:
         if DISABLE_CACHE:
             return
         with self._lock:
-            conn = sqlite3.connect(self.db_path)
+            conn = self._connect()
             try:
                 cursor = conn.cursor()
                 cursor.execute("DELETE FROM api_cache WHERE key = ?", (key,))
@@ -247,7 +260,7 @@ class LocalCache:
         if DISABLE_CACHE:
             return
         with self._lock:
-            conn = sqlite3.connect(self.db_path)
+            conn = self._connect()
             try:
                 cursor = conn.cursor()
                 cursor.execute("DELETE FROM api_cache WHERE key LIKE ?", (pattern,))
@@ -465,7 +478,8 @@ class InvenTreeClient:
             processed_parts.append({
                 "id": str(part["pk"]),
                 "name": name,
-                "description": part.get("description") or ""
+                "description": part.get("description") or "",
+                "keywords": str(part.get("keywords") or "")
             })
 
         return processed_parts
@@ -1077,8 +1091,31 @@ class InvenTreeClient:
 
 
 
+_CLIENT = None
+_CLIENT_LOCK = threading.Lock()
+
+
+def get_client():
+    """Return the shared InvenTreeClient singleton, creating it on first use.
+
+    Reused across every request instead of building a fresh InvenTreeClient (and
+    its LocalCache, which re-runs a CREATE TABLE + commit) per HTTP request.
+    """
+    global _CLIENT
+    if _CLIENT is None:
+        with _CLIENT_LOCK:
+            if _CLIENT is None:
+                _CLIENT = InvenTreeClient()
+    return _CLIENT
+
+
 class KiCadHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
     """HTTP Request Handler implementing the KiCad 10 HTTP Library API."""
+
+    # Keep the underlying TCP connection alive across requests instead of
+    # forcing a fresh handshake (the BaseHTTPRequestHandler default is HTTP/1.0,
+    # i.e. "Connection: close") for every single API call KiCad makes.
+    protocol_version = "HTTP/1.1"
 
     def log_message(self, format, *args):
         # Route standard server log to python logging module
@@ -1146,7 +1183,7 @@ class KiCadHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
             if not path:
                 path = '/'
 
-            client = InvenTreeClient()
+            client = get_client()
 
             # 1. Discovery Endpoint
             if path in ['/', '/v1']:
@@ -1300,19 +1337,22 @@ def main():
     # Start cache warm-up in a background daemon thread if cache is not disabled
     if not DISABLE_CACHE:
         try:
-            client = InvenTreeClient()
+            client = get_client()
             warmup_thread = threading.Thread(target=client.warm_up_cache, daemon=True)
             warmup_thread.start()
         except Exception as e:
             logging.error(f"Failed to start background cache warm-up thread: {e}")
     else:
         logging.info("Offline caching is disabled. Skipping background cache warm-up.")
-        
+
     host = CONFIG.get("kicad_server", {}).get("host", "127.0.0.1")
     port = CONFIG.get("kicad_server", {}).get("port", 8010)
 
     try:
-        server = http.server.HTTPServer((host, port), KiCadHTTPRequestHandler)
+        # ThreadingHTTPServer so KiCad's many requests while populating the tree
+        # (one per category, plus cache lookups) can be served concurrently
+        # instead of queuing behind a single-threaded handler.
+        server = http.server.ThreadingHTTPServer((host, port), KiCadHTTPRequestHandler)
         logging.info(f"Bridge server running on http://{host}:{port}")
         logging.info("Press Ctrl+C to terminate the process.")
         server.serve_forever()
