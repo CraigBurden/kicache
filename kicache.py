@@ -457,6 +457,11 @@ class InvenTreeClient:
             raw_parts = self.get_all_pages("/api/part/", params=params, force_network=force_network)
         
         require_symbol = CONFIG.get("mappings", {}).get("require_symbol", False)
+        # Cached details are disk reads, not network calls, so it's safe to merge the
+        # full per-part shape (fields, symbolIdStr, etc.) into the listing here. This is
+        # what lets KiCad populate the chooser from one category request instead of
+        # falling back to fetching every part individually.
+        merge_details = serve_parts_from_cache()
 
         processed_parts = []
         for part in raw_parts:
@@ -465,7 +470,8 @@ class InvenTreeClient:
 
             # Name by the part name, falling back to IPN only when the name is empty
             name = part.get("name", "") if part.get("name", "") else ipn
-            
+
+            details = None
             if require_symbol:
                 try:
                     details = self.get_part_details(part["pk"], force_network=force_network)
@@ -474,13 +480,22 @@ class InvenTreeClient:
                 except Exception as e:
                     logging.warning(f"Could not verify symbol presence for part {part['pk']}: {e}")
                     continue
+            elif merge_details:
+                try:
+                    details = self.get_part_details(part["pk"], force_network=force_network)
+                except Exception as e:
+                    logging.warning(f"Could not fetch cached details for part {part['pk']}: {e}")
 
-            processed_parts.append({
+            part_entry = {
                 "id": str(part["pk"]),
                 "name": name,
                 "description": part.get("description") or "",
                 "keywords": str(part.get("keywords") or "")
-            })
+            }
+            if details:
+                part_entry.update(details)
+
+            processed_parts.append(part_entry)
 
         return processed_parts
 
